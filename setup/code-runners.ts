@@ -1,5 +1,6 @@
 /* eslint-disable no-new-func */
 import { defineCodeRunnersSetup } from '@slidev/types'
+import deps from '#slidev/monaco-run-deps'
 
 export default defineCodeRunnersSetup(() => {
   return {
@@ -254,11 +255,30 @@ export default defineCodeRunnersSetup(() => {
       const ReactDOM = await import('react-dom/client')
       const Babel = await import('@babel/standalone')
 
+      const isModule = /^\s*(import|export)\s/m.test(code)
       const result = Babel.transform(code, {
-        presets: ['react'],
+        presets: [['react', { runtime: 'classic' }]],
+        plugins: isModule ? ['transform-modules-commonjs'] : [],
       })
 
-      let Component = new Function(`return (React) => ${result?.code}`)()(React)
+      let Component
+      if (isModule) {
+        const modules: Record<string, any> = Object.fromEntries(
+          Object.entries<any>({ ...deps, react: React, 'react-dom': ReactDOM, 'react-dom/client': ReactDOM })
+            .map(([name, mod]) => [name, { __esModule: true, ...mod, default: mod.default ?? mod }]),
+        )
+        const require = (specifier: string) => {
+          const mod = modules[specifier]
+          if (!mod)
+            throw new Error(`Module not found: ${specifier}.\nAvailable modules: ${Object.keys(modules).join(', ')}. Please refer to https://sli.dev/custom/config-code-runners#additional-runner-dependencies`)
+          return mod
+        }
+        const exports: Record<string, any> = {}
+        Component = new Function('React', 'require', 'exports', `${result?.code}\nreturn exports.default`)(React, require, exports)
+      }
+      else {
+        Component = new Function(`return (React) => ${result?.code}`)()(React)
+      }
       let app = React.createElement(Component)
       const el = document.createElement('div')
       el.className = 'jsx-runner'
